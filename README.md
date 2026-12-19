@@ -254,3 +254,61 @@ AUTO_SEED_DEMO=false
 ## 14. License
 
 This project is licensed under the MIT License.
+
+---
+
+## 15. Application Screenshots
+
+### Authentication
+
+| Login | Account Creation |
+| :---: | :---: |
+| ![Login](screenshots/Login.png) | ![Account Creation](screenshots/Accunt%20creation.png) |
+| *Secure email/password and Google OAuth login screen.* | *New user registration flow with validation.* |
+
+### Dashboard and Habit Management
+
+| Dashboard (Dark Theme) | Dashboard (High-Contrast Light Theme) |
+| :---: | :---: |
+| ![Dashboard](screenshots/Dashboard.png) | ![Light Theme](screenshots/Light%20Theme.png) |
+| *Main dashboard showing Today's XP, streaks, and quick check-ins.* | *High-contrast light mode theme across dashboard cards.* |
+
+| My Habits | Notifications |
+| :---: | :---: |
+| ![My Habits](screenshots/My%20Habits.png) | ![Notifications](screenshots/Notifications.png) |
+| *Create, edit, pause, archive, and track daily/weekly habits.* | *In-app notification feed for milestones, friend activity, and Premium events.* |
+
+### Analytics and Progress
+
+| Analytics Graph | 365-Day Activity Heatmap |
+| :---: | :---: |
+| ![Analytics Graph](screenshots/Analytics%20Graph.png) | ![Heatmap](screenshots/Heatmap.png) |
+| *Interactive completion trends and habit breakdown charts.* | *GitHub-style Sunday–Saturday consistency heatmap.* |
+
+| Achievements & Badges |
+| :---: |
+| ![Achievements](screenshots/Achievments.png) |
+| *Gamified milestone badges unlocked through streaks and XP progression.* |
+
+### Social and Leaderboard
+
+| Social & Friends | Weekly Leaderboard |
+| :---: | :---: |
+| ![Social](screenshots/Social.png) | ![Leaderboard](screenshots/Leaderborad.png) |
+| *User search, friend requests, and social accountability.* | *Global and Friends weekly XP rankings.* |
+
+### Profile, Settings and Premium
+
+| User Profile | Settings |
+| :---: | :---: |
+| ![Profile](screenshots/Profile.png) | ![Settings](screenshots/Settings.png) |
+| *User profile overview, level, XP summary, and account details.* | *Theme, timezone, and notification preferences.* |
+
+| Premium Subscription & Billing |
+| :---: |
+| ![Subscription](screenshots/Subscription.png) |
+| *HabitForge Premium (₹99 / 30 days) checkout, subscription status, and billing history.* |
+
+### Payment Receipt
+
+*PDF payment receipts are generated server-side via PDFKit, emailed via Brevo on purchase confirmation, and downloadable directly from the **Billing History** section on the [Subscription & Billing](screenshots/Subscription.png) screen.*
