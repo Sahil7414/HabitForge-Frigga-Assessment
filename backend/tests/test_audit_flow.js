@@ -64,8 +64,10 @@ async function runAuditTests() {
       timezone: 'America/New_York',
     });
 
-    const todayStr = getNormalizedToday('Asia/Kolkata');
-    const yesterdayStr = '2026-08-30';
+  const todayStr = getNormalizedToday('Asia/Kolkata');
+const yesterdayDate = new Date(`${todayStr}T00:00:00.000Z`);
+yesterdayDate.setUTCDate(yesterdayDate.getUTCDate() - 1);
+const yesterdayStr = yesterdayDate.toISOString().slice(0, 10);
 
     // 1. Create habits for User A
     const habitA1 = await Habit.create({

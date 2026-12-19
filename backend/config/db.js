@@ -1,3 +1,4 @@
+import { setServers } from 'node:dns';
 import mongoose from 'mongoose';
 
 export const connectDB = async () => {
@@ -8,6 +9,12 @@ export const connectDB = async () => {
   }
 
   try {
+    const dnsServers = process.env.MONGODB_DNS_SERVERS;
+
+    if (dnsServers) {
+      setServers(dnsServers.split(',').map(server => server.trim()));
+    }
+
     const conn = await mongoose.connect(primaryUri, {
       serverSelectionTimeoutMS: 10000,
     });

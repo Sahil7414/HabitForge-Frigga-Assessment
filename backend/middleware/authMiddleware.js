@@ -16,8 +16,10 @@ export const protect = async (req, res, next) => {
         return res.status(401).json({ message: 'Not authorized, no token provided' });
       }
 
-      // Explicit Demo Token reserved strictly for Alex Rivera demo account
-      if (token === 'demo_token' || token === 'demo_token_123') {
+      const allowMockAuth = process.env.NODE_ENV !== 'production';
+
+      // Explicit Demo Token reserved strictly for Alex Rivera demo account in non-production
+      if (allowMockAuth && (token === 'demo_token' || token === 'demo_token_123')) {
         if (isMongoConnected()) {
           req.user = await User.findOne({ email: 'alex@habitforge.com' });
         }
@@ -52,17 +54,19 @@ export const protect = async (req, res, next) => {
         // Token signature error or expired token
       }
 
-      // 2. Handle specific mock tokens by matching clean ID
-      const cleanId = token.replace(/^mock_token_|^mock_demo_token_|^token_/, '');
+      // 2. Handle specific mock tokens in non-production environments only
+      if (allowMockAuth) {
+        const cleanId = token.replace(/^mock_token_|^mock_demo_token_|^token_/, '');
 
-      if (isMongoConnected()) {
-        if (cleanId.match(/^[0-9a-fA-F]{24}$/)) {
-          req.user = await User.findById(cleanId).select('-password');
+        if (isMongoConnected()) {
+          if (cleanId.match(/^[0-9a-fA-F]{24}$/)) {
+            req.user = await User.findById(cleanId).select('-password');
+          }
         }
-      }
 
-      if (!req.user) {
-        req.user = inMemoryDB.users.find(u => u._id === cleanId || u.id === cleanId);
+        if (!req.user) {
+          req.user = inMemoryDB.users.find(u => u._id === cleanId || u.id === cleanId);
+        }
       }
 
       if (!req.user) {

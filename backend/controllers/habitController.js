@@ -291,10 +291,17 @@ export const checkInHabit = async (req, res) => {
         habit = await Habit.findOne({ userId: req.user._id, title: new RegExp(habitId, 'i') });
       }
       if (!habit) {
-        return res.status(404).json({ message: 'Habit not found' });
-      }
-      const userTz = req.user?.timezone || 'UTC';
-      const targetTodayStr = getNormalizedToday(userTz);
+  return res.status(404).json({ message: 'Habit not found' });
+}
+
+if (habit.userId.toString() !== userIdStr) {
+  return res.status(403).json({
+    message: 'Not authorized to complete this habit',
+  });
+}
+
+const userTz = req.user?.timezone || 'UTC';
+const targetTodayStr = getNormalizedToday(userTz);
 
       const existingLog = await HabitLog.findOne({
         habitId: habit._id,
@@ -432,11 +439,17 @@ export const checkInHabit = async (req, res) => {
     } else {
       // Standalone mode check-in
       const habit = inMemoryDB.habits.find((h) => h._id === habitId || h.id === habitId);
-      if (!habit) {
-        return res.status(404).json({ message: 'Habit not found' });
-      }
+if (!habit) {
+  return res.status(404).json({ message: 'Habit not found' });
+}
 
-      const newStreak = (habit.currentStreak || 0) + 1;
+if (habit.userId !== userIdStr) {
+  return res.status(403).json({
+    message: 'Not authorized to complete this habit',
+  });
+}
+
+const newStreak = (habit.currentStreak || 0) + 1;
       habit.currentStreak = newStreak;
       habit.longestStreak = Math.max(newStreak, habit.longestStreak || 0);
       habit.totalCompletions = (habit.totalCompletions || 0) + 1;

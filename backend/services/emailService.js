@@ -38,6 +38,11 @@ function createBrevoSmtpTransporter() {
  * Unified Brevo Email Dispatcher (Strict Single Transport Execution)
  */
 export async function sendEmail({ to, subject, html, text, attachments = [], userName = '' }) {
+    // Prevent real emails when running the assessment audit in mock mode
+  if (process.env.EMAIL_TRANSPORT === 'mock') {
+    console.log(`[Email Mock] Email to ${to} simulated successfully.`);
+    return { success: true, provider: 'log', transport: 'mock' };
+  }
   const provider = process.env.EMAIL_PROVIDER || 'brevo';
   const transport = (process.env.EMAIL_TRANSPORT || 'api').toLowerCase();
   const senderName = process.env.BREVO_SENDER_NAME || 'HabitForge';

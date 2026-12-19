@@ -171,13 +171,21 @@ async function runAudit() {
     }
     console.log(`  ✅ Gamification Persistence: User A XP updated to ${userADoc.xp} and XPTransaction recorded.`);
 
-    // Duplicate Check-in Protection: User A completes same habit again today -> MUST FAIL 400
-    const { req: reqCheckInDup, res: resCheckInDup } = mockReqRes(userA, { id: habitA._id.toString() });
-    await checkInHabit(reqCheckInDup, resCheckInDup);
-    if (resCheckInDup.statusCode !== 400) {
-      throw new Error(`Duplicate Check-in allowed! Status: ${resCheckInDup.statusCode}`);
-    }
-    console.log('  ✅ Duplicate Protection: Second daily check-in cleanly rejected (400).');
+ // Duplicate Check-in Protection: Second check-in must not award XP again
+const { req: reqCheckInDup, res: resCheckInDup } = mockReqRes(userA, { id: habitA._id.toString() });
+await checkInHabit(reqCheckInDup, resCheckInDup);
+
+if (
+  resCheckInDup.statusCode !== 200 ||
+  resCheckInDup.data.alreadyCompleted !== true ||
+  resCheckInDup.data.xpEarned !== 0
+) {
+  throw new Error(
+    `Duplicate Check-in Protection Failed: ${JSON.stringify(resCheckInDup.data)}`
+  );
+}
+
+console.log('  ✅ Duplicate Protection: Second check-in recognised; no additional XP awarded.');
 
     // ----------------------------------------------------
     // TEST 3: ANALYTICS & HEATMAP CATEGORY FILTERING

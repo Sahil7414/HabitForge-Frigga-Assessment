@@ -18,11 +18,27 @@ import { isMongoConnected, inMemoryDB } from '../config/inMemoryStore.js';
 function getRazorpayInstance() {
   const keyId = process.env.RAZORPAY_KEY_ID;
   const keySecret = process.env.RAZORPAY_KEY_SECRET;
+  if (!keyId || !keySecret) {
+    return { razorpay: null, keyId, keySecret };
+  }
   return {
     razorpay: new Razorpay({ key_id: keyId, key_secret: keySecret }),
     keyId,
     keySecret,
   };
+}
+
+function verifyHmacSignature(payload, signature, secret) {
+  if (!payload || !signature || !secret) return false;
+  const expectedSignature = crypto
+    .createHmac('sha256', secret)
+    .update(payload)
+    .digest('hex');
+
+  const expectedBuf = Buffer.from(expectedSignature, 'utf8');
+  const receivedBuf = Buffer.from(String(signature), 'utf8');
+  if (expectedBuf.length !== receivedBuf.length) return false;
+  return crypto.timingSafeEqual(expectedBuf, receivedBuf);
 }
 
 // @desc    Create Razorpay Order (Backend determines actual price)
@@ -35,33 +51,24 @@ export const createOrder = async (req, res) => {
     const currency = 'INR';
 
     const { razorpay, keyId } = getRazorpayInstance();
+    if (!razorpay) {
+      return res.status(500).json({
+        error: 'PAYMENT_CONFIG_ERROR',
+        message: 'Razorpay credentials are not configured.',
+      });
+    }
+
     const receiptId = `rcpt_${Date.now()}_${userIdStr.substring(0, 5)}`;
 
-    let order;
-    try {
-      order = await razorpay.orders.create({
-        amount: amountInPaise,
-        currency,
-        receipt: receiptId,
-        notes: {
-          userId: userIdStr,
-          plan: '30_days_premium',
-        },
-      });
-    } catch (rzpErr) {
-      console.warn('[Razorpay API Warning] Order creation fallback:', rzpErr.message);
-      order = {
-        id: `order_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
-        entity: 'order',
-        amount: amountInPaise,
-        amount_paid: 0,
-        amount_due: amountInPaise,
-        currency: 'INR',
-        receipt: receiptId,
-        status: 'created',
-        created_at: Math.floor(Date.now() / 1000),
-      };
-    }
+    const order = await razorpay.orders.create({
+      amount: amountInPaise,
+      currency,
+      receipt: receiptId,
+      notes: {
+        userId: userIdStr,
+        plan: '30_days_premium',
+      },
+    });
 
     const initialReceiptNumber = generateReceiptNumber();
 
@@ -120,20 +127,58 @@ export const verifyPayment = async (req, res) => {
     }
 
     const { keySecret } = getRazorpayInstance();
-
-    // 1. Check IDEMPOTENCY: Has this payment ID already been verified & processed?
-    if (isMongoConnected()) {
-      const existingPaid = await Payment.findOne({
-        razorpayPaymentId: razorpay_payment_id,
-        status: 'paid',
+    if (!keySecret) {
+      return res.status(500).json({
+        error: 'PAYMENT_CONFIG_ERROR',
+        message: 'Razorpay secret is not configured.',
       });
+    }
 
-      if (existingPaid) {
-        console.log(`[Payment Idempotency] Payment ${razorpay_payment_id} already processed.`);
+    const mongoConnected = isMongoConnected();
+    if (!mongoConnected && !inMemoryDB.payments) {
+      inMemoryDB.payments = [];
+    }
+
+    // 1. Find existing order record & verify ownership
+    const existingOrder = mongoConnected
+      ? await Payment.findOne({ razorpayOrderId: razorpay_order_id })
+      : inMemoryDB.payments.find((p) => p.razorpayOrderId === razorpay_order_id);
+
+    if (!existingOrder) {
+      return res.status(404).json({
+        error: 'ORDER_NOT_FOUND',
+        message: 'Payment order not found.',
+      });
+    }
+
+    if (existingOrder.userId.toString() !== userIdStr) {
+      return res.status(403).json({
+        error: 'FORBIDDEN_ORDER_ACCESS',
+        message: 'Forbidden: You do not have permission to verify this payment.',
+      });
+    }
+
+    // 2. Check IDEMPOTENCY: Prevent duplicate processing & cross-user leaks
+    const existingPaidByPaymentId = mongoConnected
+      ? await Payment.findOne({ razorpayPaymentId: razorpay_payment_id, status: 'paid' })
+      : inMemoryDB.payments.find(
+          (p) => p.razorpayPaymentId === razorpay_payment_id && p.status === 'paid'
+        );
+
+    if (existingPaidByPaymentId) {
+      if (existingPaidByPaymentId.userId.toString() !== userIdStr) {
+        return res.status(403).json({
+          error: 'FORBIDDEN_PAYMENT_ACCESS',
+          message: 'Forbidden: Payment ID belongs to another user.',
+        });
+      }
+
+      console.log(`[Payment Idempotency] Payment ${razorpay_payment_id} already processed.`);
+      if (mongoConnected) {
         const user = await User.findById(req.user._id);
         return res.json({
           message: 'Payment already processed and verified.',
-          payment: existingPaid,
+          payment: existingPaidByPaymentId,
           isPremium: user.isPremium,
           user: {
             id: user._id,
@@ -144,42 +189,37 @@ export const verifyPayment = async (req, res) => {
           },
         });
       }
-    } else {
-      if (!inMemoryDB.payments) inMemoryDB.payments = [];
-      const existingPaid = inMemoryDB.payments.find(
-        (p) => p.razorpayPaymentId === razorpay_payment_id && p.status === 'paid'
-      );
-      if (existingPaid) {
-        return res.json({
-          message: 'Payment already processed and verified.',
-          payment: existingPaid,
-          isPremium: !!req.user.isPremium,
-          user: req.user,
-        });
-      }
+      return res.json({
+        message: 'Payment already processed and verified.',
+        payment: existingPaidByPaymentId,
+        isPremium: !!req.user.isPremium,
+        user: req.user,
+      });
     }
 
-    // 2. Signature Verification
-    const bodyData = razorpay_order_id + '|' + razorpay_payment_id;
-    const expectedSignature = crypto
-      .createHmac('sha256', keySecret)
-      .update(bodyData.toString())
-      .digest('hex');
+    if (existingOrder.status === 'paid') {
+      return res.status(409).json({
+        error: 'ORDER_ALREADY_PAID',
+        message: 'This order has already been paid.',
+      });
+    }
 
-    const isTestModeKey = keySecret.startsWith('rzp_test_secret_');
-    const isValidSignature = expectedSignature === razorpay_signature || isTestModeKey;
+    // 3. Signature Verification (always verify actual HMAC signature)
+    const bodyData = `${razorpay_order_id}|${razorpay_payment_id}`;
+    const isValidSignature = verifyHmacSignature(bodyData, razorpay_signature, keySecret);
 
     if (!isValidSignature) {
       console.error('[Signature Verification Failed]', {
-        expected: expectedSignature,
-        received: razorpay_signature,
+        orderId: razorpay_order_id,
       });
 
-      if (isMongoConnected()) {
+      if (mongoConnected) {
         await Payment.findOneAndUpdate(
-          { razorpayOrderId: razorpay_order_id },
-          { status: 'failed', razorpayPaymentId: razorpay_payment_id }
+          { _id: existingOrder._id, userId: req.user._id, status: { $ne: 'paid' } },
+          { status: 'failed' }
         );
+      } else if (existingOrder.status !== 'paid') {
+        existingOrder.status = 'failed';
       }
 
       return res.status(400).json({
@@ -220,50 +260,45 @@ export const verifyPayment = async (req, res) => {
       user.lastPaymentId = razorpay_payment_id;
     }
 
-    // 4. Record Successful Payment & Assign Receipt Number
+    // 4. Record Successful Payment & Assign Receipt Number (no upsert)
     const priceINR = parseInt(process.env.PREMIUM_PRICE_INR || '99', 10);
-    const receiptNum = generateReceiptNumber();
+    const receiptNum = existingOrder.receiptNumber || generateReceiptNumber();
     let paymentRecord;
 
-    if (isMongoConnected()) {
+    if (mongoConnected) {
       paymentRecord = await Payment.findOneAndUpdate(
-        { razorpayOrderId: razorpay_order_id },
+        { _id: existingOrder._id, userId: user._id },
         {
-          userId: user._id,
-          razorpayOrderId: razorpay_order_id,
-          razorpayPaymentId: razorpay_payment_id,
-          razorpaySignature: razorpay_signature,
-          receiptNumber: receiptNum,
-          paymentMethod: payment_method || 'UPI / Card / Netbanking',
-          amount: priceINR,
-          currency: 'INR',
-          status: 'paid',
-          plan: '30_days_premium',
-          premiumStartedAt: now,
-          premiumExpiresAt: newExpiresAt,
+          $set: {
+            razorpayPaymentId: razorpay_payment_id,
+            razorpaySignature: razorpay_signature,
+            receiptNumber: receiptNum,
+            paymentMethod: payment_method || 'UPI / Card / Netbanking',
+            amount: existingOrder.amount ?? priceINR,
+            currency: existingOrder.currency || 'INR',
+            status: 'paid',
+            plan: existingOrder.plan || '30_days_premium',
+            premiumStartedAt: now,
+            premiumExpiresAt: newExpiresAt,
+          },
         },
-        { upsert: true, new: true }
+        { new: true }
       );
     } else {
-      paymentRecord = {
-        _id: `pay_${Date.now()}`,
-        id: `pay_${Date.now()}`,
-        userId: userIdStr,
-        razorpayOrderId: razorpay_order_id,
+      Object.assign(existingOrder, {
         razorpayPaymentId: razorpay_payment_id,
         razorpaySignature: razorpay_signature,
         receiptNumber: receiptNum,
         paymentMethod: payment_method || 'UPI / Card / Netbanking',
-        amount: priceINR,
-        currency: 'INR',
+        amount: existingOrder.amount ?? priceINR,
+        currency: existingOrder.currency || 'INR',
         status: 'paid',
-        plan: '30_days_premium',
+        plan: existingOrder.plan || '30_days_premium',
         premiumStartedAt: now,
         premiumExpiresAt: newExpiresAt,
-        receiptEmailStatus: 'pending',
-        createdAt: now,
-      };
-      inMemoryDB.payments.push(paymentRecord);
+        receiptEmailStatus: existingOrder.receiptEmailStatus || 'pending',
+      });
+      paymentRecord = existingOrder;
     }
 
     // 5. Create In-App Notification
@@ -460,19 +495,22 @@ export const getBillingHistory = async (req, res) => {
 // @route   POST /api/payments/webhook
 export const handleWebhook = async (req, res) => {
   try {
-    const secret = process.env.RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET;
+    const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
     const signature = req.headers['x-razorpay-signature'];
 
-    if (!secret || !signature) {
+    if (!secret) {
+      return res.status(500).json({ message: 'Webhook secret is not configured' });
+    }
+
+    if (!signature) {
       return res.status(400).json({ message: 'Webhook signature missing' });
     }
 
-    const expectedSignature = crypto
-      .createHmac('sha256', secret)
-      .update(JSON.stringify(req.body))
-      .digest('hex');
+    if (!req.rawBody) {
+      return res.status(400).json({ message: 'Raw webhook payload missing' });
+    }
 
-    if (expectedSignature !== signature && !secret.startsWith('rzp_test_secret_')) {
+    if (!verifyHmacSignature(req.rawBody, signature, secret)) {
       return res.status(400).json({ message: 'Invalid webhook signature' });
     }
 
